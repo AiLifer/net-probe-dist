@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 CST = timezone(timedelta(hours=8))
-REPO_DEFAULT = "lazzman/net-probe-dist"
+REPO_DEFAULT = "AiLifer/net-probe-dist"
 
 
 def shield(label: str, message: str, color: str = "blue", logo: str | None = None) -> str:

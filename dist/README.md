@@ -9,8 +9,8 @@ Generated on the Actions runner / locally. **Published to GitHub Release**, not 
 
 Latest downloads:
 
-- https://github.com/lazzman/net-probe-dist/releases/latest/download/fsl64
-- https://github.com/lazzman/net-probe-dist/releases/latest/download/fslyaml
-- https://github.com/lazzman/net-probe-dist/releases/latest/download/fslsb
-- https://github.com/lazzman/net-probe-dist/releases/latest/download/fslyamlcomp
-- https://github.com/lazzman/net-probe-dist/releases/latest/download/manifest.json
+- https://github.com/AiLifer/net-probe-dist/releases/latest/download/fsl64
+- https://github.com/AiLifer/net-probe-dist/releases/latest/download/fslyaml
+- https://github.com/AiLifer/net-probe-dist/releases/latest/download/fslsb
+- https://github.com/AiLifer/net-probe-dist/releases/latest/download/fslyamlcomp
+- https://github.com/AiLifer/net-probe-dist/releases/latest/download/manifest.json

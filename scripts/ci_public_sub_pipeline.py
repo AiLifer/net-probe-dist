@@ -46,7 +46,7 @@ def main() -> int:
     # 尝试拉取上一轮 IP 缓存，加速归属地检测
     try:
         import os, urllib.request
-        repo = os.environ.get("GITHUB_REPOSITORY") or "lazzman/net-probe-dist"
+        repo = os.environ.get("GITHUB_REPOSITORY") or "AiLifer/net-probe-dist"
         cache_dir = ws / "analysis/findings"
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_path = cache_dir / "_ip_cache.json"

@@ -92,7 +92,7 @@ def load_seed_outbounds(url: str) -> list[dict[str, Any]]:
 
 
 def default_seed_url() -> str | None:
-    repo = os.environ.get("GITHUB_REPOSITORY") or "lazzman/net-probe-dist"
+    repo = os.environ.get("GITHUB_REPOSITORY") or "AiLifer/net-probe-dist"
     # 优先专用 outbounds 资产；没有则用 fslsb
     return f"https://github.com/{repo}/releases/latest/download/outbounds.json"
 
@@ -192,7 +192,7 @@ def main() -> int:
             if args.seed_url:
                 urls.append(args.seed_url)
             else:
-                repo = os.environ.get("GITHUB_REPOSITORY") or "lazzman/net-probe-dist"
+                repo = os.environ.get("GITHUB_REPOSITORY") or "AiLifer/net-probe-dist"
                 urls.append(f"https://github.com/{repo}/releases/latest/download/outbounds.json")
                 urls.append(f"https://github.com/{repo}/releases/latest/download/fslsb")
             seeded: list[dict[str, Any]] = []
