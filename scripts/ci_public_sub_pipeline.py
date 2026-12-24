@@ -14,10 +14,8 @@ import argparse
 import json
 import shutil
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
-import sys
 
 
 def _now_sh() -> str:
@@ -86,6 +84,7 @@ def main() -> int:
                 "--workers",
                 str(args.workers),
                 "--accumulate",
+                "--no-post-export",
                 "--nodes-json",
                 str(ws / "analysis/findings/_public_sub_nodes.json"),
             ],
@@ -138,42 +137,11 @@ def main() -> int:
     if wg_dst.exists():
         shutil.rmtree(wg_dst)
 
-    # 发布说明
     man = {}
     mp = src / "manifest.json"
     if mp.exists():
         man = json.loads(mp.read_text(encoding="utf-8"))
     now = _now_sh()
-    readme = f"""# Probe export packages
-
-Automated **reachability probe** exports for lab/CI use.
-
-Refresh: about every 6 hours via GitHub Actions.
-
-## Profile codes
-
-Base:
-
-```text
-https://raw.githubusercontent.com/<OWNER>/<REPO>/main/dist/fsl64
-```
-
-| Code | Package |
-| --- | --- |
-| `fsl64` | encoded profile blob |
-| `fslyaml` | YAML profile pack |
-| `fslsb` | JSON runtime pack |
-| `fslyamlcomp` | legacy YAML pack |
-
-Swap the last path segment (`fsl64` → other code) to switch package type.
-
-## Notes
-
-- Outputs are machine-generated connectivity check artifacts.
-- No WireGuard private key files are published.
-- Stability is not guaranteed; lab use only.
-"""
-    (dst / "README.md").write_text(readme, encoding="utf-8")
 
     # 根 STATUS
     sb_man = {}

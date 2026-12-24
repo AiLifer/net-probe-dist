@@ -130,6 +130,24 @@ def main() -> int:
         default=None,
         help="历史 PASS 种子 URL（默认 latest/outbounds.json，失败再试 fslsb）",
     )
+    ap.add_argument(
+        "--batch-size",
+        type=int,
+        default=48,
+        help="单 sing-box 进程批量测活大小（<=1 回退为单节点模式）",
+    )
+    ap.add_argument(
+        "--no-tcp-prefilter",
+        action="store_true",
+        help="禁用前置异步 TCP 连通快筛",
+    )
+    ap.add_argument("--tcp-timeout", type=float, default=2.5, help="TCP 预筛单连接超时（秒）")
+    ap.add_argument("--tcp-concurrency", type=int, default=256, help="TCP 预筛最大并发数")
+    ap.add_argument(
+        "--no-post-export",
+        action="store_true",
+        help="跳过末尾自动调用 summarize/export（由外层 pipeline 统一调用）",
+    )
     args = ap.parse_args()
 
     # 默认累积；显式 --fresh 则非累积
@@ -303,60 +321,97 @@ def main() -> int:
     failed: list[dict[str, Any]] = []
     done = 0
     lock_stats = {"pass": 0, "fail": 0}
+    total_to_test = len(to_test)
+    tcp_prefilter_pass = total_to_test
+    tcp_prefilter_fail = 0
+    live_targets = to_test
 
-    def probe_one(ob: dict[str, Any]) -> tuple[bool, dict[str, Any], dict[str, Any]]:
-        ok, info = export.singbox_live_probe(bin_path, ob)
-        return ok, ob, info
+    def _record_result(ok: bool, ob: dict[str, Any], info: dict[str, Any]) -> None:
+        nonlocal done
+        done += 1
+        tag = ob.get("tag")
+        meta = dict(ob.get("_meta") or {})
+        meta["singbox_validation"] = info
+        meta["verified_at"] = _now_sh()
+        ob2 = dict(ob)
+        ob2["_meta"] = meta
+        if ok:
+            passed.append(ob2)
+            lock_stats["pass"] += 1
+            print(f"[{done}/{total_to_test}] PASS {tag} http={info.get('http_code')}", flush=True)
+        else:
+            failed.append(
+                {
+                    "tag": tag,
+                    "provider": meta.get("provider"),
+                    "fp": fp(ob),
+                    "history": fp(ob) in prev_public_fps,
+                    "validation": {
+                        "stage": info.get("stage"),
+                        "http_code": info.get("http_code"),
+                        "detail": str(info.get("detail") or "")[:200],
+                    },
+                }
+            )
+            lock_stats["fail"] += 1
+            if done % args.progress_every == 0 or done == total_to_test:
+                rate = done / max(time.time() - t1, 1)
+                eta = (total_to_test - done) / max(rate, 0.01)
+                print(
+                    f"[{done}/{total_to_test}] progress pass={lock_stats['pass']} fail={lock_stats['fail']} "
+                    f"{rate:.2f}/s eta={eta/60:.1f}m",
+                    flush=True,
+                )
+        if done % 200 == 0 or done == total_to_test:
+            state = {
+                "done": done,
+                "total": total_to_test,
+                "pass": lock_stats["pass"],
+                "fail": lock_stats["fail"],
+                "mode": mode,
+                "updated_at": _now_sh(),
+            }
+            state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     t1 = time.time()
-    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-        futs = {ex.submit(probe_one, ob): ob for ob in to_test}
-        for fut in as_completed(futs):
-            ok, ob, info = fut.result()
-            done += 1
-            tag = ob.get("tag")
-            meta = dict(ob.get("_meta") or {})
-            meta["singbox_validation"] = info
-            meta["verified_at"] = _now_sh()
-            ob2 = dict(ob)
-            ob2["_meta"] = meta
-            if ok:
-                passed.append(ob2)
-                lock_stats["pass"] += 1
-                print(f"[{done}/{len(to_test)}] PASS {tag} http={info.get('http_code')}", flush=True)
-            else:
-                failed.append(
-                    {
-                        "tag": tag,
-                        "provider": meta.get("provider"),
-                        "fp": fp(ob),
-                        "history": fp(ob) in prev_public_fps,
-                        "validation": {
-                            "stage": info.get("stage"),
-                            "http_code": info.get("http_code"),
-                            "detail": str(info.get("detail") or "")[:200],
-                        },
-                    }
-                )
-                lock_stats["fail"] += 1
-                if done % args.progress_every == 0 or done == len(to_test):
-                    rate = done / max(time.time() - t1, 1)
-                    eta = (len(to_test) - done) / max(rate, 0.01)
-                    print(
-                        f"[{done}/{len(to_test)}] progress pass={lock_stats['pass']} fail={lock_stats['fail']} "
-                        f"{rate:.2f}/s eta={eta/60:.1f}m",
-                        flush=True,
-                    )
-            if done % 200 == 0:
-                state = {
-                    "done": done,
-                    "total": len(to_test),
-                    "pass": lock_stats["pass"],
-                    "fail": lock_stats["fail"],
-                    "mode": mode,
-                    "updated_at": _now_sh(),
-                }
-                state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if not args.no_tcp_prefilter and to_test:
+        tp0 = time.time()
+        live_targets, tcp_failed = export.tcp_prefilter_outbounds(
+            to_test,
+            timeout=args.tcp_timeout,
+            concurrency=args.tcp_concurrency,
+        )
+        tcp_prefilter_pass = len(live_targets)
+        tcp_prefilter_fail = len(tcp_failed)
+        print(
+            f"[*] tcp_prefilter pass={tcp_prefilter_pass} fail={tcp_prefilter_fail} "
+            f"elapsed={time.time()-tp0:.1f}s",
+            flush=True,
+        )
+        for ob, info in tcp_failed:
+            _record_result(False, ob, info)
+
+    if args.batch_size > 1:
+        batch_sz = max(2, args.batch_size)
+        for start in range(0, len(live_targets), batch_sz):
+            chunk = live_targets[start : start + batch_sz]
+            batch_res = export.singbox_batch_live_probe(
+                bin_path,
+                chunk,
+                workers=args.workers,
+            )
+            for ok, ob, info in batch_res:
+                _record_result(ok, ob, info)
+    else:
+        def probe_one(ob: dict[str, Any]) -> tuple[bool, dict[str, Any], dict[str, Any]]:
+            ok, info = export.singbox_live_probe(bin_path, ob)
+            return ok, ob, info
+
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+            futs = {ex.submit(probe_one, ob): ob for ob in live_targets}
+            for fut in as_completed(futs):
+                ok, ob, info = fut.result()
+                _record_result(ok, ob, info)
 
     passed_fps = {fp(o) for o in passed}
     retained_hist = sum(1 for f in passed_fps if f in prev_public_fps)
@@ -404,6 +459,10 @@ def main() -> int:
         "seed_new_fps": seed_count,
         "tested": len(to_test),
         "resume_skip": skipped,
+        "tcp_prefilter_enabled": not args.no_tcp_prefilter,
+        "tcp_prefilter_pass": tcp_prefilter_pass,
+        "tcp_prefilter_fail": tcp_prefilter_fail,
+        "batch_size": args.batch_size,
         "public_new_pass": lock_stats["pass"],  # 本轮测活通过次数（池内，已按 fp 去重候选）
         "public_fail": lock_stats["fail"],
         "previous_public": len(prev_public),
@@ -423,27 +482,28 @@ def main() -> int:
     print(json.dumps({k: man[k] for k in man if k != "outbound_tags"}, ensure_ascii=False, indent=2), flush=True)
 
     # 按源汇总候选/可用 + 导出订阅
-    try:
-        import subprocess
+    if not args.no_post_export:
+        try:
+            import subprocess
 
-        sum_script = ws / "scripts/summarize_public_sub_sources.py"
-        if sum_script.exists():
-            subprocess.run([sys.executable, str(sum_script), "--workspace", str(ws)], check=False)
-        sub = ws / "scripts/export_subscription.py"
-        if sub.exists():
-            subprocess.run(
-                [
-                    sys.executable,
-                    str(sub),
-                    "--workspace",
-                    str(ws),
-                    "--no-wireguard-files",
-                    "--strip-wireguard-from-singbox",
-                ],
-                check=False,
-            )
-    except Exception as e:
-        print(f"[!] post export warn: {e}", flush=True)
+            sum_script = ws / "scripts/summarize_public_sub_sources.py"
+            if sum_script.exists():
+                subprocess.run([sys.executable, str(sum_script), "--workspace", str(ws)], check=False)
+            sub = ws / "scripts/export_subscription.py"
+            if sub.exists():
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(sub),
+                        "--workspace",
+                        str(ws),
+                        "--no-wireguard-files",
+                        "--strip-wireguard-from-singbox",
+                    ],
+                    check=False,
+                )
+        except Exception as e:
+            print(f"[!] post export warn: {e}", flush=True)
     return 0
 
 

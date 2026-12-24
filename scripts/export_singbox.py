@@ -13,9 +13,11 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import shutil
 import time
 import tempfile
+import threading
 import subprocess
 import socket
 import signal
@@ -24,6 +26,7 @@ import base64
 import json
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +34,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 
 ROOT_DEFAULT = Path(__file__).resolve().parents[1]
+_PORT_LOCK = threading.Lock()
+_RECENT_PORTS: dict[int, float] = {}
+UDP_ONLY_PROTOCOLS = {"hysteria2", "tuic", "wireguard"}
 
 
 def tag_safe(name: str, used: set[str]) -> str:
@@ -194,19 +200,25 @@ def parse_ss(uri: str, tag: str) -> dict[str, Any] | None:
                 pad = "=" * ((4 - len(userinfo) % 4) % 4)
                 userinfo = base64.urlsafe_b64decode(userinfo + pad).decode("utf-8", "replace")
             method, password = userinfo.split(":", 1)
-            host, port_s = hostport.rsplit(":", 1)
         else:
             pad = "=" * ((4 - len(body) % 4) % 4)
             decoded = base64.urlsafe_b64decode(body + pad).decode("utf-8", "replace")
             # method:pass@host:port
             userinfo, hostport = decoded.rsplit("@", 1)
             method, password = userinfo.split(":", 1)
-            host, port_s = hostport.rsplit(":", 1)
+        hostport = hostport.split("?", 1)[0].rstrip("/")
+        host, port_s = hostport.rsplit(":", 1)
+        host = host.strip()
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+        port_num = int(port_s)
+        if not host or port_num <= 0 or port_num > 65535:
+            return None
         return {
             "type": "shadowsocks",
             "tag": tag,
             "server": host,
-            "server_port": int(port_s),
+            "server_port": port_num,
             "method": method,
             "password": password,
         }
@@ -737,9 +749,213 @@ def build_probe_config(outbound: dict[str, Any], listen_port: int) -> dict[str, 
 
 
 def find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    now = time.monotonic()
+    with _PORT_LOCK:
+        expired = [p for p, ts in _RECENT_PORTS.items() if ts <= now]
+        for p in expired:
+            _RECENT_PORTS.pop(p, None)
+        for _ in range(32):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                port = int(s.getsockname()[1])
+            if port not in _RECENT_PORTS:
+                _RECENT_PORTS[port] = now + 10.0
+                return port
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+            _RECENT_PORTS[port] = now + 10.0
+            return port
+
+
+def wait_port_ready(
+    port: int,
+    proc: subprocess.Popen[Any],
+    max_wait: float = 3.0,
+    poll_interval: float = 0.025,
+) -> tuple[bool, str]:
+    deadline = time.monotonic() + max(0.1, max_wait)
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False, f"sing-box exited {proc.returncode}"
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                return True, ""
+        except OSError:
+            time.sleep(poll_interval)
+    if proc.poll() is not None:
+        return False, f"sing-box exited {proc.returncode}"
+    return False, f"listen port 127.0.0.1:{port} not ready within {max_wait:.1f}s"
+
+
+def _run_curl_probe(
+    proxy_url: str,
+    test_url: str,
+    connect_timeout: float,
+    max_time: float,
+) -> tuple[str, str]:
+    try:
+        curl = subprocess.run(
+            [
+                "curl",
+                "-sS",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--noproxy",
+                "",
+                "--connect-timeout",
+                str(max(1, int(connect_timeout))),
+                "--max-time",
+                str(max(1, int(max_time))),
+                "-x",
+                proxy_url,
+                test_url,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=max(5.0, float(max_time) + 5.0),
+        )
+        return (curl.stdout or "").strip(), (curl.stderr or "")[-300:]
+    except subprocess.TimeoutExpired:
+        return "", f"curl subprocess timeout>{max_time + 5.0:.1f}s"
+    except Exception as e:
+        return "", f"{type(e).__name__}: {e}"
+
+
+def _terminate_proc(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is None:
+        try:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+
+
+def tcp_prefilter_outbounds(
+    outbounds: list[dict[str, Any]],
+    *,
+    timeout: float = 2.5,
+    concurrency: int = 256,
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """异步 TCP 端口快筛：仅对 TCP 协议做前置连通检查，UDP 协议直接放行。"""
+    if not outbounds:
+        return [], []
+
+    async def _run() -> list[tuple[bool, dict[str, Any], dict[str, Any]]]:
+        sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def _check(ob: dict[str, Any]) -> tuple[bool, dict[str, Any], dict[str, Any]]:
+            proto = str(ob.get("type") or "").lower()
+            if proto in UDP_ONLY_PROTOCOLS:
+                return True, ob, {"stage": "tcp_prefilter", "ok": True, "skipped": True}
+            host = str(ob.get("server") or "").strip().strip("[]")
+            port = ob.get("server_port")
+            try:
+                port_num = int(port)
+            except Exception:
+                return False, ob, {
+                    "stage": "tcp_prefilter",
+                    "ok": False,
+                    "http_code": None,
+                    "detail": f"invalid port: {port}",
+                }
+            if not host or port_num <= 0 or port_num > 65535:
+                return False, ob, {
+                    "stage": "tcp_prefilter",
+                    "ok": False,
+                    "http_code": None,
+                    "detail": f"invalid endpoint: {host}:{port}",
+                }
+            async with sem:
+                try:
+                    _, writer = await asyncio.wait_for(
+                        asyncio.open_connection(host, port_num),
+                        timeout=timeout,
+                    )
+                    writer.close()
+                    try:
+                        await asyncio.wait_for(writer.wait_closed(), timeout=0.2)
+                    except Exception:
+                        pass
+                    return True, ob, {"stage": "tcp_prefilter", "ok": True}
+                except Exception as e:
+                    return False, ob, {
+                        "stage": "tcp_prefilter",
+                        "ok": False,
+                        "http_code": None,
+                        "detail": f"tcp_connect_fail: {type(e).__name__}: {e}",
+                    }
+
+        return list(await asyncio.gather(*(_check(ob) for ob in outbounds)))
+
+    results = asyncio.run(_run())
+    passed: list[dict[str, Any]] = []
+    failed: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for ok, ob, info in results:
+        if ok:
+            passed.append(ob)
+        else:
+            failed.append((ob, info))
+    return passed, failed
+
+
+def build_batch_probe_config(
+    outbounds: list[dict[str, Any]],
+    listen_port: int,
+    password: str = "probe",
+) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+    """构造单进程批量测活配置：单 mixed 入站通过 auth_user 精确路由至对应 outbound。"""
+    users: list[dict[str, str]] = []
+    rules: list[dict[str, Any]] = []
+    sb_outbounds: list[dict[str, Any]] = []
+    sb_endpoints: list[dict[str, Any]] = []
+    entries: list[tuple[str, dict[str, Any]]] = []
+
+    for idx, original in enumerate(outbounds):
+        probe_tag = f"p{idx}"
+        ob = {k: v for k, v in original.items() if not str(k).startswith("_")}
+        ob["tag"] = probe_tag
+        users.append({"username": probe_tag, "password": password})
+        rules.append({"auth_user": [probe_tag], "outbound": probe_tag})
+        if (ob.get("type") or "").lower() == "wireguard":
+            ep = wireguard_to_endpoint(ob)
+            if ep is None:
+                sb_outbounds.append(ob)
+            else:
+                ep["tag"] = probe_tag
+                sb_endpoints.append(ep)
+        else:
+            sb_outbounds.append(ob)
+        entries.append((probe_tag, original))
+
+    rules.append({"action": "reject"})
+    sb_outbounds.append({"type": "direct", "tag": "direct"})
+    cfg: dict[str, Any] = {
+        "log": {"level": "warn"},
+        "inbounds": [
+            {
+                "type": "mixed",
+                "tag": "mixed-in",
+                "listen": "127.0.0.1",
+                "listen_port": listen_port,
+                "users": users,
+            }
+        ],
+        "outbounds": sb_outbounds,
+        "route": {
+            "rules": rules,
+            "final": "direct",
+        },
+    }
+    if sb_endpoints:
+        cfg["endpoints"] = sb_endpoints
+    return cfg, entries
 
 
 def resolve_singbox_bin(explicit: str | None = None) -> str | None:
@@ -771,7 +987,8 @@ def singbox_live_probe(
     test_url: str = "https://www.gstatic.com/generate_204",
     connect_timeout: float = 10.0,
     max_time: float = 18.0,
-    boot_wait: float = 1.0,
+    boot_wait: float = 3.0,
+    skip_check: bool = False,
 ) -> tuple[bool, dict[str, Any]]:
     """启动临时 sing-box，经 mixed 代理访问 test_url，验证 outbound 真实可用。"""
     port = find_free_port()
@@ -782,15 +999,16 @@ def singbox_live_probe(
         log_path = td_path / "run.log"
         cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        ok_check, check_msg = singbox_check(bin_path, cfg_path)
-        if not ok_check:
-            return False, {
-                "stage": "check",
-                "ok": False,
-                "detail": check_msg[-800:],
-                "http_code": None,
-                "listen_port": port,
-            }
+        if not skip_check:
+            ok_check, check_msg = singbox_check(bin_path, cfg_path)
+            if not ok_check:
+                return False, {
+                    "stage": "check",
+                    "ok": False,
+                    "detail": check_msg[-800:],
+                    "http_code": None,
+                    "listen_port": port,
+                }
 
         with open(log_path, "w", encoding="utf-8") as logf:
             try:
@@ -803,41 +1021,27 @@ def singbox_live_probe(
                 return False, {"stage": "start", "ok": False, "detail": str(e), "http_code": None}
 
             try:
-                time.sleep(boot_wait)
-                if proc.poll() is not None:
+                ready, err_msg = wait_port_ready(port, proc, max_wait=boot_wait)
+                if not ready:
                     detail = log_path.read_text(encoding="utf-8", errors="replace")[-800:]
                     return False, {
                         "stage": "start",
                         "ok": False,
-                        "detail": detail or f"sing-box exited {proc.returncode}",
+                        "detail": detail or err_msg,
                         "http_code": None,
                         "listen_port": port,
                     }
 
-                curl = subprocess.run(
-                    [
-                        "curl",
-                        "-sS",
-                        "-o",
-                        "/dev/null",
-                        "-w",
-                        "%{http_code}",
-                        "--connect-timeout",
-                        str(int(connect_timeout)),
-                        "--max-time",
-                        str(int(max_time)),
-                        "-x",
-                        f"http://127.0.0.1:{port}",
-                        test_url,
-                    ],
-                    capture_output=True,
-                    text=True,
+                code, curl_err = _run_curl_probe(
+                    f"http://127.0.0.1:{port}",
+                    test_url,
+                    connect_timeout,
+                    max_time,
                 )
-                code = (curl.stdout or "").strip()
                 live_ok = code in {"204", "200"}
                 detail = {
                     "http_code": code or None,
-                    "curl_stderr": (curl.stderr or "")[-300:],
+                    "curl_stderr": curl_err,
                     "log_tail": log_path.read_text(encoding="utf-8", errors="replace")[-600:],
                     "listen_port": port,
                     "test_url": test_url,
@@ -851,12 +1055,137 @@ def singbox_live_probe(
                     **detail,
                 }
             finally:
-                if proc.poll() is None:
-                    proc.send_signal(signal.SIGTERM)
-                    try:
-                        proc.wait(timeout=3)
-                    except Exception:
-                        proc.kill()
+                _terminate_proc(proc)
+
+
+def singbox_batch_live_probe(
+    bin_path: str,
+    outbounds: list[dict[str, Any]],
+    *,
+    test_url: str = "https://www.gstatic.com/generate_204",
+    connect_timeout: float = 8.0,
+    max_time: float = 15.0,
+    boot_wait: float = 3.0,
+    workers: int = 24,
+) -> list[tuple[bool, dict[str, Any], dict[str, Any]]]:
+    """在单个 sing-box 进程内并发探测一批 outbounds；若批次配置异常则自动二分隔离坏节点。"""
+    if not outbounds:
+        return []
+    if len(outbounds) == 1:
+        ok, info = singbox_live_probe(
+            bin_path,
+            outbounds[0],
+            test_url=test_url,
+            connect_timeout=connect_timeout,
+            max_time=max_time,
+            boot_wait=boot_wait,
+        )
+        return [(ok, outbounds[0], info)]
+
+    port = find_free_port()
+    password = "probe"
+    cfg, entries = build_batch_probe_config(outbounds, port, password=password)
+    with tempfile.TemporaryDirectory(prefix="sb-batch-") as td:
+        td_path = Path(td)
+        cfg_path = td_path / "config.json"
+        log_path = td_path / "run.log"
+        cfg_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+
+        ok_check, check_msg = singbox_check(bin_path, cfg_path)
+        if not ok_check:
+            mid = len(outbounds) // 2
+            left = singbox_batch_live_probe(
+                bin_path,
+                outbounds[:mid],
+                test_url=test_url,
+                connect_timeout=connect_timeout,
+                max_time=max_time,
+                boot_wait=boot_wait,
+                workers=workers,
+            )
+            right = singbox_batch_live_probe(
+                bin_path,
+                outbounds[mid:],
+                test_url=test_url,
+                connect_timeout=connect_timeout,
+                max_time=max_time,
+                boot_wait=boot_wait,
+                workers=workers,
+            )
+            return left + right
+
+        with open(log_path, "w", encoding="utf-8") as logf:
+            try:
+                proc = subprocess.Popen(
+                    [bin_path, "run", "-c", str(cfg_path)],
+                    stdout=logf,
+                    stderr=subprocess.STDOUT,
+                )
+            except Exception as e:
+                err = {"stage": "start", "ok": False, "detail": str(e), "http_code": None}
+                return [(False, ob, dict(err)) for ob in outbounds]
+
+            try:
+                ready, err_msg = wait_port_ready(port, proc, max_wait=boot_wait)
+                if not ready:
+                    _terminate_proc(proc)
+                    mid = len(outbounds) // 2
+                    left = singbox_batch_live_probe(
+                        bin_path,
+                        outbounds[:mid],
+                        test_url=test_url,
+                        connect_timeout=connect_timeout,
+                        max_time=max_time,
+                        boot_wait=boot_wait,
+                        workers=workers,
+                    )
+                    right = singbox_batch_live_probe(
+                        bin_path,
+                        outbounds[mid:],
+                        test_url=test_url,
+                        connect_timeout=connect_timeout,
+                        max_time=max_time,
+                        boot_wait=boot_wait,
+                        workers=workers,
+                    )
+                    return left + right
+
+                results: list[tuple[bool, dict[str, Any], dict[str, Any]] | None] = [None] * len(entries)
+
+                def _probe_entry(idx: int, user: str, ob: dict[str, Any]) -> tuple[int, bool, dict[str, Any], dict[str, Any]]:
+                    code, curl_err = _run_curl_probe(
+                        f"http://{user}:{password}@127.0.0.1:{port}",
+                        test_url,
+                        connect_timeout,
+                        max_time,
+                    )
+                    live_ok = code in {"204", "200"}
+                    info = {
+                        "stage": "live",
+                        "ok": live_ok,
+                        "http_code": code or None,
+                        "curl_stderr": curl_err,
+                        "listen_port": port,
+                        "test_url": test_url,
+                        "batch_size": len(entries),
+                    }
+                    if not live_ok:
+                        info["detail"] = f"http_code={code}"
+                    return idx, live_ok, ob, info
+
+                max_w = max(1, min(workers, len(entries)))
+                with ThreadPoolExecutor(max_workers=max_w) as ex:
+                    futs = [
+                        ex.submit(_probe_entry, idx, user, ob)
+                        for idx, (user, ob) in enumerate(entries)
+                    ]
+                    for fut in as_completed(futs):
+                        idx, live_ok, ob, info = fut.result()
+                        results[idx] = (live_ok, ob, info)
+
+                return [r for r in results if r is not None]
+            finally:
+                _terminate_proc(proc)
 
 
 def validate_outbounds(

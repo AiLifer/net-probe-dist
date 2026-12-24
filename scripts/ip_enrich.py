@@ -26,7 +26,9 @@ from typing import Any
 
 CST = timezone(timedelta(hours=8))
 UA = "net-probe-dist-ip-enrich/1.0"
-IP_API_BATCH = "http://ip-api.com/batch"
+IP_API_BATCH = os.environ.get("IP_API_BATCH_URL") or "http://ip-api.com/batch"
+FALLBACK_SINGLE_URL = os.environ.get("IP_ENRICH_FALLBACK_URL") or "https://ipwho.is/{ip}"
+FALLBACK_MAX_IPS = int(os.environ.get("IP_ENRICH_FALLBACK_MAX") or "200")
 IP_API_FIELDS = (
     "status,message,query,country,countryCode,regionName,city,isp,org,as,asname,"
     "mobile,proxy,hosting,lat,lon,timezone"
@@ -64,13 +66,13 @@ def is_ip(host: str) -> bool:
 
 
 def resolve_host(host: str, timeout: float = 3.0) -> str | None:
+    _ = timeout
     host = (host or "").strip().strip("[]")
     if not host:
         return None
     if is_ip(host):
         return host
     try:
-        socket.setdefaulttimeout(timeout)
         infos = socket.getaddrinfo(host, None)
         # prefer IPv4
         v4 = [x[4][0] for x in infos if x[0] == socket.AF_INET]
@@ -137,8 +139,64 @@ def http_json(url: str, data: bytes | None = None, timeout: float = 30) -> Any:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
+def lookup_fallback_single(ip: str, timeout: float = 10.0) -> dict[str, Any] | None:
+    """HTTPS 降级单 IP 查询（默认 ipwho.is），字段归一到 ip-api 结构。"""
+    try:
+        url = FALLBACK_SINGLE_URL.format(ip=ip)
+        raw = http_json(url, data=None, timeout=timeout)
+        if not isinstance(raw, dict):
+            return None
+        if raw.get("success") is False:
+            return {
+                "status": "fail",
+                "query": ip,
+                "message": str(raw.get("message") or "fallback fail"),
+            }
+        conn = raw.get("connection") or {}
+        tz = raw.get("timezone")
+        tz_id = tz.get("id") if isinstance(tz, dict) else tz
+        cc = str(raw.get("country_code") or raw.get("countryCode") or "").upper()
+        if not cc:
+            return None
+        asn_num = conn.get("asn")
+        asn_org = conn.get("org") or conn.get("isp") or ""
+        return {
+            "status": "success",
+            "query": ip,
+            "country": raw.get("country") or "",
+            "countryCode": cc,
+            "regionName": raw.get("region") or raw.get("regionName") or "",
+            "city": raw.get("city") or "",
+            "isp": conn.get("isp") or raw.get("isp") or "",
+            "org": conn.get("org") or raw.get("org") or "",
+            "as": f"AS{asn_num} {asn_org}".strip() if asn_num else str(raw.get("as") or ""),
+            "asname": conn.get("domain") or raw.get("asname") or "",
+            "mobile": bool(raw.get("mobile", False)),
+            "proxy": bool(raw.get("proxy", False)),
+            "hosting": bool(raw.get("hosting", False)),
+            "lat": raw.get("latitude") if raw.get("latitude") is not None else raw.get("lat"),
+            "lon": raw.get("longitude") if raw.get("longitude") is not None else raw.get("lon"),
+            "timezone": tz_id,
+            "provider": "fallback",
+        }
+    except Exception:
+        return None
+
+
+def _retry_delay_from_error(err: Exception, default_wait: float) -> float:
+    if isinstance(err, urllib.error.HTTPError) and err.headers:
+        for hdr in ("X-Ttl", "Retry-After"):
+            raw = err.headers.get(hdr)
+            if raw:
+                try:
+                    return max(default_wait, min(65.0, float(raw) + 1.0))
+                except ValueError:
+                    pass
+    return default_wait
+
+
 def lookup_batch(ips: list[str], pauses: float = 1.6) -> dict[str, dict[str, Any]]:
-    """ip-api batch，每批最多 100；免费约 45 req/min，批间稍作停顿。"""
+    """ip-api batch，每批最多 100；支持 429 退避与 HTTPS 单 IP 降级。"""
     out: dict[str, dict[str, Any]] = {}
     if not ips:
         return out
@@ -165,13 +223,23 @@ def lookup_batch(ips: list[str], pauses: float = 1.6) -> dict[str, dict[str, Any
                         out[str(q)] = row
                 break
             except Exception as e:
-                wait = pauses * (attempt + 1)
+                wait = _retry_delay_from_error(e, pauses * (attempt + 1))
                 print(f"[!] ip-api batch fail attempt={attempt+1}: {e}; sleep {wait:.1f}s", flush=True)
                 time.sleep(wait)
         # rate limit soft
         if i + 100 < len(uniq):
             time.sleep(pauses)
         print(f"[*] ip-api progress {min(i+100, len(uniq))}/{len(uniq)}", flush=True)
+
+    use_fallback = os.environ.get("IP_ENRICH_FALLBACK", "1").lower() not in {"0", "false", "no"}
+    missing = [ip for ip in uniq if ip not in out]
+    if use_fallback and missing and FALLBACK_MAX_IPS > 0:
+        targets = missing[:FALLBACK_MAX_IPS]
+        print(f"[*] ip-api missed {len(missing)} IPs; trying HTTPS fallback for {len(targets)}", flush=True)
+        for ip in targets:
+            row = lookup_fallback_single(ip)
+            if row:
+                out[ip] = row
     return out
 
 

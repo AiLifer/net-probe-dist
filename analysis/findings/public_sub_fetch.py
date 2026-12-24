@@ -18,94 +18,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-# 公开订阅源（HTTP 可达 + 可解析出 share link 才保留；2026-08-06 复核）
-# 优先：活跃维护 / 多协议 / 跨项目去重有增量；超大全量文件每项目取 1 个入口
-SOURCES = [
-    # --- barry-far/V2ray-Config ---
-    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/All_Configs_Sub.txt",
-    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
-    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/ss.txt",
-    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vmess.txt",
-    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/trojan.txt",
-    # --- Epodonios/v2ray-configs ---
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/Splitted-By-Protocol/vless.txt",
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/Splitted-By-Protocol/ss.txt",
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/Splitted-By-Protocol/vmess.txt",
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/Splitted-By-Protocol/trojan.txt",
-    # --- 0xRadikal/Free-v2ray-Configs ---
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all/configs.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/light/configs.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/vless.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/shadowsocks.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/hysteria2.txt",
-    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/protocols/trojan.txt",
-    # --- MatinGhanbari/v2ray-configs ---
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/all_sub.txt",
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vless.txt",
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/ss.txt",
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vmess.txt",
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/trojan.txt",
-    "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/hysteria2.txt",
-    # --- Surfboardv2ray ---
-    "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/python/vless",
-    "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/python/ss",
-    "https://raw.githubusercontent.com/Surfboardv2ray/TGParse/main/python/hy2",
-    "https://raw.githubusercontent.com/Surfboardv2ray/Proxy-sorter/main/output/converted.txt",
-    # --- 大型聚合（单入口） ---
-    "https://raw.githubusercontent.com/ebrasha/free-v2ray-public-list/main/all_extracted_configs.txt",
-    "https://raw.githubusercontent.com/mheidari98/.proxy/main/all",
-    "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt",
-    "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/sub/sub_merge_base64.txt",
-    "https://raw.githubusercontent.com/Delta-Kronecker/V2ray-Config/main/config/all_configs.txt",
-    "https://raw.githubusercontent.com/sakha1370/OpenRay/main/output/all_valid_proxies.txt",
-    "https://raw.githubusercontent.com/yitong2333/proxy-minging/main/v2ray.txt",
-    "https://raw.githubusercontent.com/sevcator/5ubscrpt10n/main/protocols/vl.txt",
-    "https://raw.githubusercontent.com/sevcator/5ubscrpt10n/main/protocols/ss.txt",
-    "https://raw.githubusercontent.com/Argh94/V2RayAutoConfig/main/configs/Vless.txt",
-    "https://raw.githubusercontent.com/Argh94/V2RayAutoConfig/main/configs/ShadowSocks.txt",
-    "https://raw.githubusercontent.com/Argh94/V2RayAutoConfig/main/configs/Hysteria2.txt",
-    "https://raw.githubusercontent.com/AvenCores/goida-vpn-configs/main/githubmirror/1.txt",
-    "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/vless",
-    "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/ss",
-    "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/hysteria2",
-    "https://raw.githubusercontent.com/LalatinaHub/Mineral/master/result/nodes",
-    "https://raw.githubusercontent.com/10ium/ScrapeAndCategorize/main/output_configs/Vless.txt",
-    "https://cdn.jsdelivr.net/gh/xiaoji235/airport-free/v2ray.txt",
-    # --- 中小型 / 补充协议覆盖 ---
-    "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/sub.txt",
-    "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt",
-    "https://raw.githubusercontent.com/4n0nymou3/multi-proxy-config-fetcher/main/configs/proxy_configs.txt",
-    "https://raw.githubusercontent.com/DiDiten/HiN-VPN/main/subscription/hiddify/mix",
-    "https://raw.githubusercontent.com/wuqb2i4f/xray-config-toolkit/main/output/base64/mix-uri",
-    "https://raw.githubusercontent.com/Mahdi0024/ProxyCollector/master/sub/proxies.txt",
-    "https://raw.githubusercontent.com/youfoundamin/V2rayCollector/main/mixed_iran.txt",
-    "https://raw.githubusercontent.com/chengaopan/AutoMergePublicNodes/master/list_raw.txt",
-    "https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt",
-    "https://raw.githubusercontent.com/free18/v2ray/main/v.txt",
-    "https://raw.githubusercontent.com/CidVpn/cid-vpn-config/main/general.txt",
-    "https://raw.githubusercontent.com/V2RayRoot/V2RayConfig/main/Config/vless.txt",
-    "https://raw.githubusercontent.com/Kwinshadow/TelegramV2rayCollector/main/sublinks/mix.txt",
-    "https://raw.githubusercontent.com/acymz/AutoVPN/main/data/V2.txt",
-    "https://raw.githubusercontent.com/Ruk1ng001/freeSub/main/v2ray",
-    "https://raw.githubusercontent.com/w1770946466/Auto_proxy/main/Long_term_subscription1",
-    "https://raw.githubusercontent.com/w1770946466/Auto_proxy/main/Long_term_subscription2",
-    "https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/v2ray.txt",
-    "https://raw.githubusercontent.com/Mosifree/-FREE2CONFIG/main/SS",
-    "https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/v2rayshare.txt",
-    "https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/nodefree.txt",
-    "https://raw.githubusercontent.com/Barabama/FreeNodes/main/nodes/wenode.txt",
-    "https://raw.githubusercontent.com/ripaojiedian/freenode/main/sub",
-    "https://raw.githubusercontent.com/hans-thomas/v2ray-subscription/master/servers.txt",
-    "https://raw.githubusercontent.com/mfuu/v2ray/master/v2ray",
-    "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list_raw.txt",
-    "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
-    "https://kuajing-tools.vip/free-subscriptions/latest/v2ray-all.txt",
-    "https://imtaqin.id/api/vpn/sub/ss",
-    "https://imtaqin.id/api/vpn/sub/vmess",
-    "https://imtaqin.id/api/vpn/sub/trojan",
-    "https://freeproxydb.com/api/proxy/subscribe?count=100&subscribe_format=original&protocol=vmess%2Cvless%2Ctrojan%2Chysteria2%2Css",
-]
+DEFAULT_SOURCES_FILE = Path(__file__).resolve().with_name("public_sub_sources.json")
+
+
+def load_sources(path: Path | None = None) -> list[str]:
+    """从独立 JSON 配置加载公开订阅源，自动去重并忽略空行/注释。"""
+    src_path = Path(path) if path else DEFAULT_SOURCES_FILE
+    raw = json.loads(src_path.read_text(encoding="utf-8"))
+    items = raw.get("sources") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        raise ValueError(f"invalid sources config: {src_path}")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        url = str(item or "").strip()
+        if not url or url.startswith("#") or url in seen:
+            continue
+        seen.add(url)
+        out.append(url)
+    return out
+
+
+SOURCES = load_sources()
 LINK_RE = re.compile(r"(?:vless|vmess|trojan|ss|hysteria2?|hy2|tuic)://[^\s<>\"']+", re.I)
 UA = "node-harvester-public-sub/0.3"
 
@@ -188,13 +122,19 @@ def sample_links(links: list[str], per_scheme: dict[str, int] | None = None) -> 
     return out
 
 
-def collect(per_scheme: dict[str, int] | None = None, *, full: bool = True) -> dict:
+def collect(
+    per_scheme: dict[str, int] | None = None,
+    *,
+    full: bool = True,
+    sources: list[str] | None = None,
+) -> dict:
     """默认 full=True：全部去重链接，不抽样。"""
+    active_sources = list(sources) if sources is not None else list(SOURCES)
     # url -> links (source-local order)
     per_url: dict[str, list[str]] = {}
     meta = []
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = {ex.submit(lambda u=u: fetch(u, 20.0)): u for u in SOURCES}
+        futs = {ex.submit(lambda u=u: fetch(u, 20.0)): u for u in active_sources}
         for fut in as_completed(futs):
             u = futs[fut]
             try:
@@ -224,7 +164,7 @@ def collect(per_scheme: dict[str, int] | None = None, *, full: bool = True) -> d
     # 全局去重 + 归属：first_source 按 SOURCES 顺序；all sources 收集
     link_first: dict[str, str] = {}
     link_all: dict[str, list[str]] = {}
-    for u in SOURCES:
+    for u in active_sources:
         for L in per_url.get(u) or []:
             link_all.setdefault(L, [])
             if u not in link_all[L]:
@@ -241,7 +181,7 @@ def collect(per_scheme: dict[str, int] | None = None, *, full: bool = True) -> d
         mode = "sampled"
 
     # 按源首次贡献
-    first_touch: dict[str, int] = {u: 0 for u in SOURCES}
+    first_touch: dict[str, int] = {u: 0 for u in active_sources}
     for L in selected:
         fs = link_first.get(L)
         if fs:
@@ -314,8 +254,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("analysis/findings/_public_sub_nodes.json"))
     ap.add_argument("--sample", action="store_true", help="不推荐：启用旧版按协议限额抽样")
     ap.add_argument("--summary-out", type=Path, default=Path("analysis/findings/_public_sub_by_source.json"))
+    ap.add_argument("--sources-file", type=Path, default=None, help="自定义订阅源 JSON 文件")
     args = ap.parse_args()
-    data = collect(full=not args.sample)
+    sources = load_sources(args.sources_file) if args.sources_file else None
+    data = collect(full=not args.sample, sources=sources)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     summary = {

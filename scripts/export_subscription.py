@@ -415,31 +415,78 @@ def build_singbox_subscription(obs: list) -> dict:
     }
 
 
+_YAML_RESERVED = {
+    "true",
+    "false",
+    "yes",
+    "no",
+    "on",
+    "off",
+    "y",
+    "n",
+    "null",
+    "~",
+    ".nan",
+    ".inf",
+    "-.inf",
+    "+.inf",
+}
+_YAML_NUM_RE = re.compile(
+    r"^[+-]?(?:0x[0-9a-fA-F]+|0o[0-7]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)$"
+)
+
+
 def yaml_escape(s: object) -> str:
-    s = str(s)
-    if any(c in s for c in ":#{}[]&*!|>'\"%@`") or s == "" or s.strip() != s:
-        return json.dumps(s, ensure_ascii=False)
-    return s
+    text = str(s)
+    if (
+        text == ""
+        or text.strip() != text
+        or text.lower() in _YAML_RESERVED
+        or _YAML_NUM_RE.match(text) is not None
+        or text[0] in "-?:,[]{}#&*!|>'\"%@`"
+        or any(c in text for c in ":#{}[]&*!|>'\"%@`?,\n\r\t")
+        or any(ord(c) < 32 for c in text)
+    ):
+        return json.dumps(text, ensure_ascii=False)
+    return text
+
+
+def _yaml_scalar(val: object) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if val is None:
+        return "null"
+    if isinstance(val, (int, float)):
+        return str(val)
+    return yaml_escape(val)
 
 
 def dump_val(v: object, indent: int = 0) -> str:
     sp = "  " * indent
     if isinstance(v, dict):
+        if not v:
+            return f"{sp}{{}}"
         lines = []
         for k, val in v.items():
-            if isinstance(val, (dict, list)):
-                lines.append(f"{sp}{k}:")
-                lines.append(dump_val(val, indent + 1))
-            else:
-                if isinstance(val, bool):
-                    vv = "true" if val else "false"
-                elif val is None:
-                    vv = "null"
+            kk = yaml_escape(k)
+            if isinstance(val, dict):
+                if not val:
+                    lines.append(f"{sp}{kk}: {{}}")
                 else:
-                    vv = yaml_escape(val)
-                lines.append(f"{sp}{k}: {vv}")
+                    lines.append(f"{sp}{kk}:")
+                    lines.append(dump_val(val, indent + 1))
+            elif isinstance(val, list):
+                if not val:
+                    lines.append(f"{sp}{kk}: []")
+                else:
+                    lines.append(f"{sp}{kk}:")
+                    lines.append(dump_val(val, indent + 1))
+            else:
+                lines.append(f"{sp}{kk}: {_yaml_scalar(val)}")
         return "\n".join(lines)
     if isinstance(v, list):
+        if not v:
+            return f"{sp}[]"
         lines = []
         for item in v:
             if isinstance(item, dict):
@@ -448,22 +495,34 @@ def dump_val(v: object, indent: int = 0) -> str:
                     lines.append(f"{sp}- {{}}")
                     continue
                 k0, v0 = keys[0]
-                if isinstance(v0, (dict, list)):
-                    lines.append(f"{sp}- {k0}:")
-                    lines.append(dump_val(v0, indent + 2))
-                    rest = dict(keys[1:])
-                    if rest:
-                        lines.append(dump_val(rest, indent + 1))
+                kk0 = yaml_escape(k0)
+                if isinstance(v0, dict):
+                    if not v0:
+                        lines.append(f"{sp}- {kk0}: {{}}")
+                    else:
+                        lines.append(f"{sp}- {kk0}:")
+                        lines.append(dump_val(v0, indent + 2))
+                elif isinstance(v0, list):
+                    if not v0:
+                        lines.append(f"{sp}- {kk0}: []")
+                    else:
+                        lines.append(f"{sp}- {kk0}:")
+                        lines.append(dump_val(v0, indent + 2))
                 else:
-                    vv = "true" if v0 is True else "false" if v0 is False else yaml_escape(v0)
-                    lines.append(f"{sp}- {k0}: {vv}")
-                    rest = dict(keys[1:])
-                    if rest:
-                        lines.append(dump_val(rest, indent + 1))
+                    lines.append(f"{sp}- {kk0}: {_yaml_scalar(v0)}")
+                rest = dict(keys[1:])
+                if rest:
+                    lines.append(dump_val(rest, indent + 1))
+            elif isinstance(item, list):
+                if not item:
+                    lines.append(f"{sp}- []")
+                else:
+                    lines.append(f"{sp}-")
+                    lines.append(dump_val(item, indent + 1))
             else:
-                lines.append(f"{sp}- {yaml_escape(item)}")
+                lines.append(f"{sp}- {_yaml_scalar(item)}")
         return "\n".join(lines)
-    return f"{sp}{yaml_escape(v)}"
+    return f"{sp}{_yaml_scalar(v)}"
 
 
 
@@ -505,15 +564,25 @@ def labeled_outbound(o: dict) -> dict:
         o2["tag"] = f"[{safe_code(ipinfo.get('countryCode') or 'ZZ', 'ZZ')}-{ipinfo.get('line_type') or 'unknown'}] {suffix}"
     return o2
 
-    """导出用：节点名加上 [国家-类型] 前缀，便于客户端识别。"""
-    o2 = copy.deepcopy(o)
-    ip = ip_meta(o2)
-    cc = safe_code(ip.get("countryCode") or "ZZ", "ZZ")
-    lt = str(ip.get("line_type") or "unknown").lower()
-    base = str(o2.get("tag") or f"{o2.get('server')}:{o2.get('server_port')}")
-    if not re.match(r"^\[[A-Z0-9]{2,}-[a-z]+\]\s", base):
-        o2["tag"] = f"[{cc}-{lt}] {base}"
-    return o2
+
+def label_outbounds_unique(obs: list[dict]) -> list[dict]:
+    """为一组 outbound 生成展示 tag，并保证全局唯一（避免 Clash/sing-box 重名冲突）。"""
+    used: set[str] = set()
+    out: list[dict] = []
+    for o in obs:
+        if not isinstance(o, dict):
+            continue
+        lo = labeled_outbound(o)
+        base_tag = str(lo.get("tag") or f"{lo.get('server')}:{lo.get('server_port')}")
+        tag = base_tag
+        seq = 2
+        while tag in used:
+            tag = f"{base_tag} #{seq}"
+            seq += 1
+        used.add(tag)
+        lo["tag"] = tag
+        out.append(lo)
+    return out
 
 
 def build_share_and_clash(obs: list[dict], now: str) -> dict:
@@ -525,20 +594,20 @@ def build_share_and_clash(obs: list[dict], now: str) -> dict:
     names: list[str] = []
     legacy_proxies: list[dict] = []
     legacy_names: list[str] = []
+    labeled_all = label_outbounds_unique(obs)
+    labeled_non_wg: list[dict] = []
 
-    for o in obs:
-        if not isinstance(o, dict):
+    for lo in labeled_all:
+        if lo.get("type") == "wireguard":
+            skipped.append({"tag": lo.get("tag"), "reason": "wireguard skipped in share pack"})
             continue
-        if o.get("type") == "wireguard":
-            skipped.append({"tag": o.get("tag"), "reason": "wireguard skipped in share pack"})
-            continue
-        lo = labeled_outbound(o)
+        labeled_non_wg.append(lo)
         uri = to_uri(lo)
         if not uri:
-            skipped.append({"tag": o.get("tag"), "type": o.get("type"), "reason": "uri build failed"})
+            skipped.append({"tag": lo.get("tag"), "type": lo.get("type"), "reason": "uri build failed"})
         else:
             uris.append(uri)
-            by.setdefault(str(o.get("type") or "other"), []).append(uri)
+            by.setdefault(str(lo.get("type") or "other"), []).append(uri)
         p = clash_proxy(lo)
         if p:
             proxies.append(p)
@@ -601,8 +670,7 @@ def build_share_and_clash(obs: list[dict], now: str) -> dict:
         + dump_val(clash_legacy)
         + "\n"
     )
-    labeled = [labeled_outbound(o) for o in obs if isinstance(o, dict) and o.get("type") != "wireguard"]
-    fslsb = json.dumps(build_singbox_subscription(labeled), ensure_ascii=False, indent=2) + "\n"
+    fslsb = json.dumps(build_singbox_subscription(labeled_non_wg), ensure_ascii=False, indent=2) + "\n"
     return {
         "count": len(obs),
         "share_link_count": len(uris),
@@ -672,7 +740,7 @@ def main() -> int:
         obs = [o for o in obs if not (isinstance(o, dict) and o.get("type") == "wireguard")]
     # merge endpoints-only WG if needed
     cfg_path = ws / "nodes" / "sing-box" / "config.json"
-    if cfg_path.exists():
+    if cfg_path.exists() and not args.strip_wireguard_from_singbox:
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         tags = {o.get("tag") for o in obs}
         for e in cfg.get("endpoints") or []:
@@ -731,21 +799,21 @@ def main() -> int:
             print(f"[!] endpoint dedupe failed: {e}", flush=True)
             dedupe_stats = {"error": str(e)}
 
+    labeled_obs = label_outbounds_unique(obs)
     uris: list[str] = []
     by: dict[str, list[str]] = {}
     skipped: list[dict] = []
-    for o in obs:
-        if o.get("type") == "wireguard":
-            skipped.append({"tag": o.get("tag"), "reason": "wireguard→conf/clash，不进通用分享链"})
+    for lo in labeled_obs:
+        if lo.get("type") == "wireguard":
+            skipped.append({"tag": lo.get("tag"), "reason": "wireguard→conf/clash，不进通用分享链"})
             continue
-        lo = labeled_outbound(o)
         uri = to_uri(lo)
         if not uri:
-            reason = "uri build failed (%s)" % (o.get("type") or "unknown")
-            skipped.append({"tag": o.get("tag"), "type": o.get("type"), "reason": reason})
+            reason = "uri build failed (%s)" % (lo.get("type") or "unknown")
+            skipped.append({"tag": lo.get("tag"), "type": lo.get("type"), "reason": reason})
             continue
         uris.append(uri)
-        by.setdefault(str(o.get("type") or "other"), []).append(uri)
+        by.setdefault(str(lo.get("type") or "other"), []).append(uri)
 
     raw = "\n".join(uris) + "\n"
     (out / "verified.txt").write_text(raw, encoding="utf-8")
@@ -758,12 +826,14 @@ def main() -> int:
 
     proxies = []
     names = []
-    for o in obs:
-        p = clash_proxy(labeled_outbound(o))
+    for lo in labeled_obs:
+        p = clash_proxy(lo)
         if not p:
             continue
         proxies.append(p)
         names.append(p["name"])
+    if not names:
+        names = ["DIRECT"]
     clash = {
         "mixed-port": 7890,
         "allow-lan": False,
@@ -775,7 +845,7 @@ def main() -> int:
             {
                 "name": "auto",
                 "type": "url-test",
-                "proxies": names,
+                "proxies": names if proxies else ["DIRECT"],
                 "url": "https://www.gstatic.com/generate_204",
                 "interval": 300,
             },
@@ -808,8 +878,8 @@ def main() -> int:
 
     legacy_proxies: list[dict] = []
     legacy_names: list[str] = []
-    for o in obs:
-        lp = clash_proxy_legacy(labeled_outbound(o))
+    for lo in labeled_obs:
+        lp = clash_proxy_legacy(lo)
         if not lp:
             continue
         legacy_proxies.append(lp)
@@ -851,7 +921,6 @@ def main() -> int:
                 sb_cfg = cand
         except Exception:
             sb_cfg = None
-    labeled_obs = [labeled_outbound(o) for o in obs if isinstance(o, dict)]
     if sb_cfg is None:
         sb_cfg = build_singbox_subscription(labeled_obs)
     elif args.strip_wireguard_from_singbox:

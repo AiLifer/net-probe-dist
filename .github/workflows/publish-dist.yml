@@ -38,6 +38,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -v
+
       - name: Install runtime
         run: |
           set -euo pipefail
@@ -118,6 +123,16 @@ jobs:
           # 上传与 notes 分开；诊断命令只读合法 JSON 字段，避免把成功发布标成失败。
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            # 清理本轮不再生成的过期拆分资产（geo-* / type-*）
+            CURRENT_NAMES="$(printf '%s\n' "${ASSETS[@]}" | xargs -n1 basename)"
+            EXISTING_SPLITS="$(gh release view "$TAG" --json assets --jq '.assets[].name' | grep -E '^(geo|type)-.*-fsl' || true)"
+            while IFS= read -r stale; do
+              [ -z "$stale" ] && continue
+              if ! printf '%s\n' "$CURRENT_NAMES" | grep -Fxq "$stale"; then
+                echo "Deleting stale release asset: $stale"
+                gh release delete-asset "$TAG" "$stale" -y || echo "warn: failed to delete $stale"
+              fi
+            done <<< "$EXISTING_SPLITS"
             gh release edit "$TAG" --notes-file "$NOTES_FILE" --title "Probe export packages"
             gh release edit "$TAG" --latest || echo "warn: mark --latest skipped/failed (assets already uploaded)"
           else
