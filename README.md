@@ -4,16 +4,16 @@
 [![release](https://img.shields.io/github/v/release/AiLifer/net-probe-dist?style=flat-square&label=release)](https://github.com/AiLifer/net-probe-dist/releases/latest)
 [![release-date](https://img.shields.io/github/release-date/AiLifer/net-probe-dist?style=flat-square&label=released)](https://github.com/AiLifer/net-probe-dist/releases/latest)
 [![downloads](https://img.shields.io/github/downloads/AiLifer/net-probe-dist/total?style=flat-square&label=downloads)](https://github.com/AiLifer/net-probe-dist/releases/latest)
-![updated: 2026-12-26 15:05:50](https://img.shields.io/badge/updated-2026--12--26_15%3A05%3A50-informational?logo=github&logoColor=white)
+![updated: 2026-12-26 23:12:56](https://img.shields.io/badge/updated-2026--12--26_23%3A12%3A56-informational?logo=github&logoColor=white)
 ![result: success](https://img.shields.io/badge/result-success-brightgreen?logo=githubactions&logoColor=white)
 ![workers: 24](https://img.shields.io/badge/workers-24-blueviolet)
-![elapsed: 10043.9s](https://img.shields.io/badge/elapsed-10043.9s-lightgrey)
-![profiles: 4750](https://img.shields.io/badge/profiles-4750-blue)
-![live_hits: 4751](https://img.shields.io/badge/live__hits-4751-brightgreen)
-![live_fail: 93332](https://img.shields.io/badge/live__fail-93332-orange)
-![kept: 4177](https://img.shields.io/badge/kept-4177-blue)
-![new: 574](https://img.shields.io/badge/new-574-success)
-![dropped: 618](https://img.shields.io/badge/dropped-618-important)
+![elapsed: 10102.1s](https://img.shields.io/badge/elapsed-10102.1s-lightgrey)
+![profiles: 4489](https://img.shields.io/badge/profiles-4489-blue)
+![live_hits: 4489](https://img.shields.io/badge/live__hits-4489-brightgreen)
+![live_fail: 92802](https://img.shields.io/badge/live__fail-92802-orange)
+![kept: 4070](https://img.shields.io/badge/kept-4070-blue)
+![new: 419](https://img.shields.io/badge/new-419-success)
+![dropped: 423](https://img.shields.io/badge/dropped-423-important)
 
 
 Lab CI utility: periodic **HTTP reachability probes** over public endpoint lists, then publish **encoded profile packages**.
@@ -24,25 +24,25 @@ Packages are attached to **GitHub Releases** (not stored in git history).
 
 | Field | Value |
 | --- | --- |
-| **Last update** | `2026-12-26 15:05:50 CST` |
+| **Last update** | `2026-12-26 23:12:56 CST` |
 | **Timezone** | `Asia/Shanghai (UTC+8)` |
 | **Workflow result** | `success` |
 | **Workers** | `24` |
-| **Elapsed** | `10043.9s` |
+| **Elapsed** | `10102.1s` |
 | **Probe mode** | `accumulate_full_no_sample` |
-| **Candidates (unique)** | `405398` |
-| **Live PASS (pool hits)** | `4751` |
-| **Live FAIL** | `93332` |
-| **History retained** | `4177` |
-| **New PASS** | `574` |
-| **History dropped** | `618` |
-| **Previous public** | `4795` |
-| **Published profiles (deduped)** | `4750` |
-| **Share links (exportable)** | `4493` |
-| **YAML proxies (exportable)** | `4493` |
-| **Protocol mix** | `{"shadowsocks": 1779, "vmess": 1069, "vless": 1565, "hysteria2": 69, "trojan": 11}` |
-| **Country mix** | `{"FR": 302, "ES": 73, "US": 2168, "GB": 358, "DE": 275, "CH": 92, "NL": 204, "FI": 20, "IE": 42, "RO": 8, "BG": 17, "JP": 161, "PL": 26, "RU": 42, "AL": 10, "AT": 21, "UA": 11, "ZA": 11, "CA": 136, "VN": 6, "SE": 73, "SG": 144, "NZ": 7, "MX": 15, "HK": 34, "MY": 5, "AU": 7, "MD": 8, "EE": 18, "IS": 9, "IT": 83, "PT": 7, "IL": 14, "BR": 25, "LU": 6, "TR": 12, "HR": 6, "AR": 4, "AE": 2, "SK": 11, "TM": 8, "BE": 66, "NO": 13, "HU": 3, "LT": 25, "RS": 7, "CZ": 5, "GR": 3, "KR": 29, "KH": 6, "TW": 10, "DK": 5, "TJ": 7, "EG": 6, "LV": 6, "NP": 6, "IN": 11, "PH": 6, "NG": 4, "PE": 7, "LK": 7, "ME": 4, "KZ": 6, "NE": 2, "AM": 1, "TH": 3, "CO": 5, "ID": 8, "CR": 2, "CN": 4, "SA": 2}` |
-| **Line type mix** | `{"proxy": 2634, "mobile": 497, "dc": 1278, "home": 341}` |
+| **Candidates (unique)** | `404146` |
+| **Live PASS (pool hits)** | `4489` |
+| **Live FAIL** | `92802` |
+| **History retained** | `4070` |
+| **New PASS** | `419` |
+| **History dropped** | `423` |
+| **Previous public** | `4493` |
+| **Published profiles (deduped)** | `4489` |
+| **Share links (exportable)** | `4392` |
+| **YAML proxies (exportable)** | `4392` |
+| **Protocol mix** | `{"shadowsocks": 1770, "vless": 1385, "vmess": 1160, "hysteria2": 68, "trojan": 9}` |
+| **Country mix** | `{"FR": 300, "ES": 69, "US": 2048, "NL": 201, "DE": 250, "CH": 94, "GB": 361, "FI": 15, "JP": 89, "BG": 21, "PL": 28, "IE": 43, "AL": 10, "AT": 23, "UA": 8, "ZA": 11, "CA": 130, "SE": 73, "RO": 9, "SG": 123, "HK": 32, "CZ": 5, "AU": 8, "MD": 8, "EE": 18, "IS": 8, "IT": 85, "PT": 8, "IL": 17, "LK": 7, "MX": 22, "BR": 24, "LU": 5, "TR": 9, "HR": 8, "AR": 5, "RU": 19, "KR": 27, "SK": 11, "TM": 8, "BE": 76, "NO": 14, "HU": 5, "LT": 17, "RS": 6, "GR": 4, "AE": 2, "KZ": 2, "LV": 7, "KH": 6, "DK": 5, "EG": 7, "ID": 8, "TJ": 7, "TW": 11, "TH": 3, "VN": 7, "NP": 6, "NZ": 7, "MY": 4, "IN": 10, "PH": 6, "NG": 5, "CO": 6, "PE": 7, "NE": 2, "CN": 2, "ME": 4, "IR": 1, "SA": 2}` |
+| **Line type mix** | `{"proxy": 2552, "mobile": 500, "dc": 1097, "home": 340}` |
 
 ### Number funnel
 
