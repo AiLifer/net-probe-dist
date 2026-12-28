@@ -76,6 +76,17 @@
     "https://imtaqin.id/api/vpn/sub/ss",
     "https://imtaqin.id/api/vpn/sub/vmess",
     "https://imtaqin.id/api/vpn/sub/trojan",
-    "https://freeproxydb.com/api/proxy/subscribe?count=100&subscribe_format=original&protocol=vmess%2Cvless%2Ctrojan%2Chysteria2%2Css"
+    "https://freeproxydb.com/api/proxy/subscribe?count=100&subscribe_format=original&protocol=vmess%2Cvless%2Ctrojan%2Chysteria2%2Css",
+    "https://raw.githubusercontent.com/SoliSpirit/SolVPN/main/Protocols/vless.txt",
+    "https://raw.githubusercontent.com/AmazingCoderA/PypsCFG/main/output/BlackFiltredHy2VlessTrojan.txt",
+    "https://raw.githubusercontent.com/Alirewa/V2ray-Configs/main/sub1.txt",
+    "https://raw.githubusercontent.com/MustafaBaqer/VestraNet-Nodes/main/subscriptions/mix-normal.txt",
+    "https://raw.githubusercontent.com/AriyanMLZM/github-v2ray-configs/main/All/All_Configs_Sub.txt",
+    "https://raw.githubusercontent.com/CAA-Family/CAA_V2ray/main/All-Configs",
+    "https://raw.githubusercontent.com/mohammadaz2/v2rayConfigsForYou/main/configs.txt",
+    "https://raw.githubusercontent.com/AmirVoid12/Free-Configs/main/configs.txt",
+    "https://raw.githubusercontent.com/ProblemTheCode/SylphNet-public/main/sub/sub.txt",
+    "https://raw.githubusercontent.com/Danialsamadi/v2go/main/AllConfigsSub.txt",
+    "https://raw.githubusercontent.com/MahanKenway/Freedom-V2Ray/main/configs/mix_sub.txt"
   ]
 }
