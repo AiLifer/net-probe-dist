@@ -1,10 +1,10 @@
 # dist (build output)
 
-![updated: 2026-12-29 12:23:39](https://img.shields.io/badge/updated-2026--12--29_12%3A23%3A39-informational?logo=github&logoColor=white) ![result: success](https://img.shields.io/badge/result-success-brightgreen?logo=githubactions&logoColor=white) ![workers: 24](https://img.shields.io/badge/workers-24-blueviolet)
+![updated: 2026-12-30 01:13:46](https://img.shields.io/badge/updated-2026--12--30_01%3A13%3A46-informational?logo=github&logoColor=white) ![result: success](https://img.shields.io/badge/result-success-brightgreen?logo=githubactions&logoColor=white) ![workers: 24](https://img.shields.io/badge/workers-24-blueviolet)
 
 Generated on the Actions runner / locally. **Published to GitHub Release**, not committed.
 
-**Last update:** `2026-12-29 12:23:39 CST`  
+**Last update:** `2026-12-30 01:13:46 CST`  
 **Workers:** `24` · **Result:** `success`
 
 Latest downloads:
